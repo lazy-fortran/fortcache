@@ -62,9 +62,10 @@ contains
         call build_pair(d)
         call expect(os_is_file(trim(d)//'/mod/m.mod'), 'a hit restores a missing .mod')
         ! Truncated store blobs, as a crash without fsync may leave them.
-        if (run_in(root, [character(len=PATH_LEN) :: '/bin/sh', '-c', &
-            'find '''//trim(cache)//'/store'' -path ''*blobs*'' -type f '// &
-            '-exec chmod u+w {} + -exec truncate -s 1 {} +'], err) /= 0) stop 2
+        call write_file(trim(root)//'/tear.sh', 'find "$1" -path "*blobs*" -type f | '// &
+            'while read -r f; do chmod u+w "$f"; printf x > "$f"; done')
+        if (run_in(root, [character(len=PATH_LEN) :: '/bin/sh', trim(root)//'/tear.sh', &
+            trim(cache)//'/store'], err) /= 0) stop 2
         misses = stats('misses')
         call remove_objects(d)
         call build_pair(d)
