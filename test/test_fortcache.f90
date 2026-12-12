@@ -39,7 +39,9 @@ contains
 
     subroutine test_rebuild_hits()
         character(len=PATH_LEN) :: d
+        character(len=:), allocatable :: err
         integer(c_long_long) :: before, after
+        integer :: misses
 
         d = project('rebuild')
         call write_module(d, 'a.f90', 'hi', 'print *, "hi"')
@@ -59,6 +61,15 @@ contains
         call remove_objects(d)
         call build_pair(d)
         call expect(os_is_file(trim(d)//'/mod/m.mod'), 'a hit restores a missing .mod')
+        ! Truncated store blobs, as a crash without fsync may leave them.
+        if (run_in(root, [character(len=PATH_LEN) :: '/bin/sh', '-c', &
+            'find '''//trim(cache)//'/store'' -path ''*blobs*'' -type f '// &
+            '-exec chmod u+w {} + -exec truncate -s 1 {} +'], err) /= 0) stop 2
+        misses = stats('misses')
+        call remove_objects(d)
+        call build_pair(d)
+        call expect(stats('misses') == misses + 2, 'a torn entry is a miss')
+        call expect(link_and_run(d) == ' hi', 'a torn entry is recompiled correctly')
     end subroutine test_rebuild_hits
 
     subroutine test_changes_miss()

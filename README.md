@@ -30,6 +30,7 @@ files), compile several sources or link run the compiler unchanged.
 | `FORTCACHE_MAX_AGE` | `2592000` | seconds an unused entry is kept |
 | `FORTCACHE_DISABLE` | unset | `1` bypasses the cache |
 | `FORTCACHE_COMPILER` | unset | compiler a link of the same name stands for |
+| `FORTCACHE_SYNC` | unset | `1` syncs every entry to disk (fx durable store) |
 
 The store is the content-addressed action store of
 [fx](https://github.com/lazy-fortran/fx), also used by

@@ -10,6 +10,7 @@ module fortcache_core
     use fortcache_scan, only: scan_t, scan_init, scan_file, NAME_LEN
     use fx_hash, only: sha256_file, sha256_string
     use fx_immutable_manifest, only: immutable_tree_entry_t
+    use fx_immutable_store, only: immutable_store_blob_path
     use fx_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_store_policy, &
         action_result_lookup, action_result_publish_files, &
@@ -193,10 +194,15 @@ contains
         type(action_result_store_t), intent(out) :: store
         logical, intent(out) :: ok
         integer :: ierr
+        character(len=8) :: sync
 
+        ! Like ccache, no fsync: a lost entry costs a recompile, and restores
+        ! verify each file's hash. FORTCACHE_SYNC=1 restores the barriers.
+        call get_environment_variable('FORTCACHE_SYNC', sync)
         call action_result_store_policy( &
             max_bytes=env_size('FORTCACHE_MAX_SIZE', 10_int64 * 1024_int64**3), &
-            max_age_seconds=env_size('FORTCACHE_MAX_AGE', 30_int64 * 86400_int64))
+            max_age_seconds=env_size('FORTCACHE_MAX_AGE', 30_int64 * 86400_int64), &
+            durable=len_trim(sync) > 0 .and. trim(sync) /= '0')
         call action_result_store_init(store, trim(dir)//'/store', ierr)
         ok = ierr == 0
     end subroutine open_store
@@ -453,12 +459,39 @@ contains
             end select
             call action_result_materialize_blob(store, entries(i)%object_id, &
                 trim(target), entries(i)%mode, ierr)
-            if (ierr /= 0) return
+            if (ierr /= 0) then
+                call purge_damaged(store, entries)
+                return
+            end if
+            ! An entry torn by a crash of a non-syncing writer is a miss.
+            call sha256_file(trim(target), existing, ierr)
+            if (ierr /= 0 .or. existing /= entries(i)%object_id) then
+                ! Drop the damaged blob too, or republishing the same bytes
+                ! would deduplicate onto it.
+                call os_unlink(trim(target))
+                call purge_damaged(store, entries)
+                return
+            end if
         end do
         if (stdout_at > 0) call os_cat(trim(work)//'/stdout', 1)
         if (stderr_at > 0) call os_cat(trim(work)//'/stderr', 2)
         hit = .true.
     end subroutine restore
+
+    subroutine purge_damaged(store, entries)
+        !! Delete every blob of an entry whose bytes no longer match its id.
+        type(action_result_store_t), intent(in) :: store
+        type(immutable_tree_entry_t), intent(in) :: entries(:)
+        character(len=PATH_LEN) :: blob
+        character(len=64) :: digest
+        integer :: i, ierr
+
+        do i = 1, size(entries)
+            blob = immutable_store_blob_path(store%objects, entries(i)%object_id)
+            call sha256_file(trim(blob), digest, ierr)
+            if (ierr /= 0 .or. digest /= entries(i)%object_id) call os_unlink(trim(blob))
+        end do
+    end subroutine purge_damaged
 
     subroutine compile_and_store(store, key, compiler, inv, work, status)
         type(action_result_store_t), intent(in) :: store
