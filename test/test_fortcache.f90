@@ -3,7 +3,7 @@ program test_fortcache
     !! real gfortran through a private cache directory.
     use, intrinsic :: iso_c_binding, only: c_long_long
     use fortcache_os, only: PATH_LEN, os_run, os_stat, os_is_file, os_mkdir_p, &
-        os_rmtree, os_getcwd, os_pid, os_unlink
+        os_rmtree, os_getcwd, os_pid, os_unlink, os_symlink
     implicit none
 
     character(len=PATH_LEN) :: exe, root, cwd, cache
@@ -26,6 +26,7 @@ program test_fortcache
     call test_interface_reuse()
     call test_warnings_and_failures()
     call test_passthrough()
+    call test_masquerade()
 
     if (os_rmtree(trim(root))) continue
     if (failures > 0) then
@@ -152,6 +153,44 @@ contains
             'compile and link in one step passes through')
         call expect(stats('not cacheable') == p + 1, 'passthrough is counted')
     end subroutine test_passthrough
+
+    subroutine test_masquerade()
+        !! A link named like the compiler finds the real one behind itself on
+        !! PATH, and FORTCACHE_COMPILER names a compiler by full path.
+        character(len=PATH_LEN) :: d, link
+        character(len=:), allocatable :: err
+        integer :: h, status
+
+        d = project('masquerade')
+        if (.not. os_mkdir_p(trim(d)//'/bin')) stop 2
+        link = trim(d)//'/bin/gfortran'
+        if (.not. os_symlink(trim(exe), trim(link))) stop 2
+        call write_file(trim(d)//'/s.f90', 'subroutine s()'//nl()//'end subroutine')
+        status = run_in(d, [character(len=PATH_LEN) :: 'env', &
+            'PATH='//trim(d)//'/bin:/usr/local/bin:/usr/bin:/bin', 'gfortran', &
+            '-c', 's.f90', '-o', 's.o'], err)
+        h = stats('hits')
+        status = run_in(d, [character(len=PATH_LEN) :: 'env', &
+            'PATH='//trim(d)//'/bin:/usr/local/bin:/usr/bin:/bin', 'gfortran', &
+            '-c', 's.f90', '-o', 's.o'], err)
+        call expect(status == 0 .and. stats('hits') == h + 1, &
+            'a link named gfortran caches through the real gfortran')
+        status = run_in(d, [character(len=PATH_LEN) :: 'env', &
+            'FORTCACHE_COMPILER='//trim(real_gfortran()), trim(link), &
+            '-c', 's.f90', '-o', 's.o'], err)
+        call expect(status == 0 .and. stats('hits') == h + 2, &
+            'FORTCACHE_COMPILER names the compiler behind a link')
+    end subroutine test_masquerade
+
+    function real_gfortran() result(path)
+        character(len=PATH_LEN) :: path
+        character(len=:), allocatable :: err, out
+        integer :: status
+
+        status = run_in(root, [character(len=PATH_LEN) :: '/bin/sh', '-c', &
+            'command -v gfortran'], err, out)
+        path = out
+    end function real_gfortran
 
     ! ---- helpers ----
 

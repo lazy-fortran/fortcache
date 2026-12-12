@@ -145,3 +145,9 @@ int fc_unlink(const char *path) {
 }
 
 int fc_pid(void) { return (int)getpid(); }
+
+/* Point link at target, replacing an existing link. */
+int fc_symlink(const char *target, const char *link) {
+    if (unlink(link) != 0 && errno != ENOENT) return errno;
+    return symlink(target, link) == 0 ? 0 : errno;
+}

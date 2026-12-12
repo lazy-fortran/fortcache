@@ -29,6 +29,7 @@ files), compile several sources or link run the compiler unchanged.
 | `FORTCACHE_MAX_SIZE` | `10G` | size cap (`K`, `M`, `G`, `T`) |
 | `FORTCACHE_MAX_AGE` | `2592000` | seconds an unused entry is kept |
 | `FORTCACHE_DISABLE` | unset | `1` bypasses the cache |
+| `FORTCACHE_COMPILER` | unset | compiler a link of the same name stands for |
 
 The store is the content-addressed action store of
 [fx](https://github.com/lazy-fortran/fx), also used by

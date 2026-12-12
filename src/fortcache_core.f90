@@ -28,7 +28,7 @@ contains
     subroutine fortcache_main(argv0, args, status)
         character(len=*), intent(in) :: argv0, args(:)
         integer, intent(out) :: status
-        character(len=PATH_LEN) :: name, compiler
+        character(len=PATH_LEN) :: name, compiler, named
         integer :: first
 
         name = basename(argv0)
@@ -58,7 +58,14 @@ contains
             name = args(1)
             first = 2
         end if
-        call find_compiler(name, compiler)
+        call get_environment_variable('FORTCACHE_COMPILER', named)
+        ! A masquerading link may stand for a compiler outside PATH.
+        if (first == 1 .and. len_trim(named) > 0 .and. &
+            basename(named) == trim(name)) then
+            call find_compiler(named, compiler)
+        else
+            call find_compiler(name, compiler)
+        end if
         if (len_trim(compiler) == 0) then
             write (error_unit, '(a)') 'fortcache: compiler not found: '//trim(name)
             status = 127

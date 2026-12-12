@@ -8,7 +8,7 @@ module fortcache_os
 
     public :: os_realpath, os_stat, os_is_file, os_executable, os_getcwd
     public :: os_exec, os_run, os_cat, os_append, os_mkdir_p, os_rmtree
-    public :: os_unlink, os_pid, pack_argv
+    public :: os_unlink, os_pid, pack_argv, os_symlink
 
     interface
         integer(c_int) function c_realpath(path, out, cap) bind(C, name='fc_realpath')
@@ -66,6 +66,10 @@ module fortcache_os
             import :: c_char, c_int
             character(kind=c_char), intent(in) :: path(*)
         end function c_unlink
+        integer(c_int) function c_symlink(target, link) bind(C, name='fc_symlink')
+            import :: c_char, c_int
+            character(kind=c_char), intent(in) :: target(*), link(*)
+        end function c_symlink
         integer(c_int) function c_pid() bind(C, name='fc_pid')
             import :: c_int
         end function c_pid
@@ -192,6 +196,12 @@ contains
 
         rc = c_unlink(cstr(path))
     end subroutine os_unlink
+
+    logical function os_symlink(target, link)
+        character(len=*), intent(in) :: target, link
+
+        os_symlink = c_symlink(cstr(target), cstr(link)) == 0
+    end function os_symlink
 
     integer function os_pid()
         os_pid = c_pid()
