@@ -14,7 +14,7 @@ auto-tests = true
 library = false
 
 [dependencies]
-fx = { git = "https://github.com/lazy-fortran/fx.git", rev = "26eedea14153d34c72ad146f7b539d56f2eea901" }
+fx = { git = "https://github.com/lazy-fortran/fx.git", rev = "b59992879318f2f5a0a20ff018dceedde0372cac" }
 
 [[executable]]
 name = "fortcache"

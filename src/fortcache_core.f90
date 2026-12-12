@@ -17,7 +17,7 @@ module fortcache_core
         action_result_store_init, action_result_store_policy, &
         action_result_lookup, action_result_publish_files, &
         action_result_materialize_blob, action_result_evict, &
-        action_result_evict_stats_t
+        action_result_evict_stats_t, action_result_run_maintenance
     implicit none
     private
 
@@ -79,6 +79,8 @@ contains
             return
         end if
         call compile(compiler, args(first:), status)
+        ! Store eviction found due during this compilation runs after it.
+        call action_result_run_maintenance()
     end subroutine fortcache_main
 
     subroutine usage()
