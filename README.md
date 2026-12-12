@@ -12,7 +12,7 @@ fortcache gfortran -c a.f90 -J mod -o a.o    # wrap one compilation
 cmake -DCMAKE_Fortran_COMPILER_LAUNCHER=fortcache ..
 ln -s "$(command -v fortcache)" ~/.local/fortcache-bin/gfortran
 fpm build --compiler ~/.local/fortcache-bin/gfortran
-fortcache --stats | --clear | --evict
+fortcache --stats | --clear | --evict | --flush
 ```
 
 For fpm, [fpm-cache](https://github.com/lazy-fortran/fpm-cache) sets this up
@@ -31,6 +31,12 @@ files), compile several sources or link run the compiler unchanged.
 | `FORTCACHE_DISABLE` | unset | `1` bypasses the cache |
 | `FORTCACHE_COMPILER` | unset | compiler a link of the same name stands for |
 | `FORTCACHE_SYNC` | unset | `1` syncs every entry to disk (fx durable store) |
+
+Results live in RAM first (a per-user tmpfs store shared with fo) and reach
+the disk only when a later compilation reuses them, in batches;
+`fortcache --flush` writes pending ones now. Eviction drops one-off results
+before reused ones. The design and its sources are in fx's
+[cache architecture](https://github.com/lazy-fortran/fx/blob/main/doc/CACHE_ARCHITECTURE.md).
 
 The store is the content-addressed action store of
 [fx](https://github.com/lazy-fortran/fx), also used by

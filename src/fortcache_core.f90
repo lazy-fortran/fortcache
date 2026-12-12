@@ -11,6 +11,8 @@ module fortcache_core
     use fx_hash, only: sha256_file, sha256_string
     use fx_immutable_manifest, only: immutable_tree_entry_t
     use fx_immutable_store, only: immutable_store_blob_path
+    use fx_tiered_store, only: tiered_read_store, tiered_write_store, tiered_key, &
+        tiered_flush, tiered_ram_root, TIER_NONE
     use fx_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_store_policy, &
         action_result_lookup, action_result_publish_files, &
@@ -51,6 +53,10 @@ contains
             case ('--evict')
                 call evict_now(status)
                 return
+            case ('--flush')
+                call tiered_flush()
+                status = 0
+                return
             case ('--help', '-h')
                 call usage()
                 status = 0
@@ -77,7 +83,7 @@ contains
 
     subroutine usage()
         write (error_unit, '(a)') &
-            'usage: fortcache COMPILER [ARGS...] | --stats | --clear | --evict', &
+            'usage: fortcache COMPILER [ARGS...] | --stats | --clear | --evict | --flush', &
             '   or: invoke through a link named like the compiler (gfortran)'
     end subroutine usage
 
@@ -138,9 +144,10 @@ contains
         integer, intent(out) :: status
         type(invocation_t) :: inv
         type(action_result_store_t) :: store
-        character(len=PATH_LEN) :: dir, work, disable
+        character(len=PATH_LEN) :: dir, work, disable, disk_root
         character(len=64) :: key
         logical :: ok, hit
+        integer :: tier, ierr
 
         call get_environment_variable('FORTCACHE_DISABLE', disable)
         call parse_invocation(args, inv)
@@ -165,13 +172,24 @@ contains
             call passthrough(compiler, args, status)
             return
         end if
-        call restore(store, key, inv, work, hit)
+        ! RAM tier first, the disk tier for results reused before (fx tiers).
+        disk_root = trim(dir)//'/store'
+        hit = .false.
+        call tiered_read_store(trim(disk_root), key, .true., store, tier, ierr)
+        if (tier /= TIER_NONE) call restore(store, &
+            tiered_key(trim(disk_root), store, key), inv, work, hit)
         if (hit) then
             call record(dir, 'h')
             status = 0
         else
             call record(dir, 'm')
-            call compile_and_store(store, key, compiler, inv, work, status)
+            call tiered_write_store(trim(disk_root), store, ierr)
+            if (ierr == 0) then
+                call compile_and_store(store, tiered_key(trim(disk_root), store, key), &
+                    compiler, inv, work, status)
+            else
+                call passthrough(compiler, args, status)
+            end if
         end if
         ok = os_rmtree(trim(work))
     end subroutine compile

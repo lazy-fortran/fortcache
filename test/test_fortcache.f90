@@ -20,6 +20,8 @@ program test_fortcache
     call reset(root)
     cache = trim(root)//'/cache'
     call set_env('FORTCACHE_DIR', cache)
+    ! fx's RAM tier stays on, private to this test, which corrupts blobs.
+    call set_env('FX_CACHE_RAM_DIR', trim(cache)//'/ram')
 
     call test_rebuild_hits()
     call test_changes_miss()
@@ -50,10 +52,13 @@ contains
         call build_pair(d)
         call expect(link_and_run(d) == ' hi', 'first build runs')
         call expect(stats('misses') == 2, 'first build misses twice')
+        call expect(disk_records() == 0, 'new results stay in RAM, not on disk')
         before = mtime(trim(d)//'/mod/m.mod')
         call remove_objects(d)
         call build_pair(d)
         call expect(stats('hits') == 2, 'identical rebuild hits twice')
+        if (run_in(root, [character(len=PATH_LEN) :: exe, '--flush'], err) /= 0) stop 2
+        call expect(disk_records() == 2, 'reused results reach the disk after a flush')
         call expect(link_and_run(d) == ' hi', 'restored objects link and run')
         after = mtime(trim(d)//'/mod/m.mod')
         call expect(before == after, 'unchanged module file keeps its time')
@@ -65,7 +70,7 @@ contains
         call write_file(trim(root)//'/tear.sh', 'find "$1" -path "*blobs*" -type f | '// &
             'while read -r f; do chmod u+w "$f"; printf x > "$f"; done')
         if (run_in(root, [character(len=PATH_LEN) :: '/bin/sh', trim(root)//'/tear.sh', &
-            trim(cache)//'/store'], err) /= 0) stop 2
+            trim(cache)], err) /= 0) stop 2
         misses = stats('misses')
         call remove_objects(d)
         call build_pair(d)
@@ -281,6 +286,18 @@ contains
         err = read_file(trim(root)//'/err.txt')
         if (present(out)) out = trim_newline(read_file(trim(root)//'/out.txt'))
     end function run_in
+
+    integer function disk_records() result(n)
+        !! Action records in the disk tier.
+        character(len=:), allocatable :: out, err
+        integer :: ios
+
+        n = -1
+        if (run_in(root, [character(len=PATH_LEN) :: '/bin/sh', '-c', &
+            'find "$0" -path "*actions/sha256/*" -type f ! -name "*.*" | wc -l', &
+            trim(cache)//'/store'], err, out) /= 0) return
+        read (out, *, iostat=ios) n
+    end function disk_records
 
     integer function stats(label) result(n)
         character(len=*), intent(in) :: label

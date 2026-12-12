@@ -51,7 +51,8 @@ modification time and does not trigger the build system's recompilation
 cascade.
 
 Storage is the [fx](https://github.com/lazy-fortran/fx) content-addressed
-action store, the store fo uses. Defaults: `~/.cache/fortcache`
+action store, the store fo uses, with its RAM tier: results stay in tmpfs
+until reused, then reach the disk in batches. Defaults: `~/.cache/fortcache`
 (`FORTCACHE_DIR`), 10 GiB cap (`FORTCACHE_MAX_SIZE`), entries unused for 30
 days evicted (`FORTCACHE_MAX_AGE`). `FORTCACHE_DISABLE=1` bypasses the cache.
 Pointing `FORTCACHE_DIR` at fo's store shares one cache.
