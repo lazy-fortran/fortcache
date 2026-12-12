@@ -1,0 +1,29 @@
+name: ci
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: fortran-lang/setup-fortran@v1
+        with:
+          compiler: gcc
+          version: 14
+      - uses: fortran-lang/setup-fpm@v7
+        with:
+          fpm-version: v0.13.0
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Test
+        run: |
+          fpm install --prefix "$RUNNER_TEMP/fc"
+          FORTCACHE_EXE="$RUNNER_TEMP/fc/bin/fortcache" fpm test
