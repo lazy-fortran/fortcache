@@ -2,13 +2,19 @@ module fortcache_core
     !! One wrapped compiler invocation: resolve the compiler, key the inputs,
     !! restore a stored result or compile and store it.
     use, intrinsic :: iso_c_binding, only: c_long_long
-    use, intrinsic :: iso_fortran_env, only: int64, error_unit
+    use, intrinsic :: iso_fortran_env, only: int64, output_unit, error_unit
     use fortcache_os, only: PATH_LEN, os_realpath, os_stat, os_is_file, &
         os_executable, os_getcwd, os_exec, os_run, os_cat, os_append, os_mkdir_p, &
-        os_rmtree, os_unlink, os_pid
+        os_rmtree, os_unlink, os_rename, os_pid
     use fortcache_args, only: invocation_t, parse_invocation
-    use fortcache_scan, only: scan_t, scan_init, scan_file, NAME_LEN
-    use fx_hash, only: sha256_file, sha256_string
+    use fortcache_compiler, only: location_free_compile, compiler_environment_key, &
+        native_cpu_flags, host_cpu_key, driver_preinclude_key
+    use fortcache_includes, only: include_closure, include_closure_t, &
+        source_dir_modules_digest
+    use fortcache_scan, only: scan_t, scan_init, scan_file
+    use fortstd_hash, only: sha256_file, sha256_string
+    use fortstd_string, only: string_list_t
+    use fortstd_system, only: system_name
     use fx_immutable_manifest, only: immutable_tree_entry_t
     use fx_immutable_store, only: immutable_store_blob_path
     use fx_tiered_store, only: tiered_read_store, tiered_write_store, tiered_key, &
@@ -17,12 +23,12 @@ module fortcache_core
         action_result_store_init, action_result_store_policy, &
         action_result_lookup, action_result_publish_files, &
         action_result_materialize_blob, action_result_evict, &
-        action_result_evict_stats_t, action_result_run_maintenance
+        action_result_evict_stats_t
     implicit none
     private
 
     character(len=*), parameter :: SELF = 'fortcache'
-    character(len=*), parameter :: KEY_SCHEMA = 'fortcache-key-1'
+    character(len=*), parameter :: KEY_SCHEMA = 'fortcache-key-2'
 
     public :: fortcache_main, cache_dir, find_compiler
 
@@ -53,10 +59,6 @@ contains
             case ('--evict')
                 call evict_now(status)
                 return
-            case ('--flush')
-                call tiered_flush()
-                status = 0
-                return
             case ('--help', '-h')
                 call usage()
                 status = 0
@@ -79,13 +81,13 @@ contains
             return
         end if
         call compile(compiler, args(first:), status)
-        ! Store eviction found due during this compilation runs after it.
-        call action_result_run_maintenance()
+        ! A result reused here goes to the disk, and evictions found due run.
+        call tiered_flush()
     end subroutine fortcache_main
 
     subroutine usage()
         write (error_unit, '(a)') &
-            'usage: fortcache COMPILER [ARGS...] | --stats | --clear | --evict | --flush', &
+            'usage: fortcache COMPILER [ARGS...] | --stats | --clear | --evict', &
             '   or: invoke through a link named like the compiler (gfortran)'
     end subroutine usage
 
@@ -204,7 +206,7 @@ contains
         allocate (argv(size(args) + 1))
         argv(1) = compiler
         argv(2:) = args
-        status = os_exec(compiler, argv)
+        call os_exec(argv)
         write (error_unit, '(a)') 'fortcache: cannot run '//trim(compiler)
         status = 127
     end subroutine passthrough
@@ -233,7 +235,9 @@ contains
         character(len=64), intent(out) :: key
         logical, intent(out) :: ok
         character(len=:), allocatable :: text
-        character(len=PATH_LEN) :: scanned, cwd, version
+        character(len=PATH_LEN) :: scanned, cwd, version, called_from
+        character(len=1) :: no_chain(0)
+        type(include_closure_t) :: closure
         character(len=64) :: digest
         type(scan_t) :: s
         integer :: ierr, i
@@ -241,13 +245,22 @@ contains
         key = ''
         call compiler_identity(compiler, dir, work, version, ok)
         if (.not. ok) return
-        text = KEY_SCHEMA//achar(10)//'compiler '//trim(version)//achar(10)// &
-            'args '//inv%key_args
-        if (inv%debug) then
-            call os_getcwd(cwd)
-            text = text//'cwd '//trim(cwd)//achar(10)//'source-path '// &
-                trim(inv%source)//achar(10)
+        call os_getcwd(cwd)
+        call get_environment_variable('PWD', called_from)
+        inv%location_free = .false.
+        if (location_free_compile(inv%flags, inv%tokens, trim(inv%source), &
+            trim(cwd))) then
+            ! The folder may have a second name through a symbolic link.
+            if (len_trim(called_from) == 0) called_from = cwd
+            inv%location_free = index(inv%key_args//trim(inv%source), &
+                trim(called_from)) == 0
         end if
+        text = KEY_SCHEMA//achar(10)//'compiler '//trim(version)//achar(10)// &
+            'environment '//compiler_environment_key()//achar(10)// &
+            'args '//inv%key_args//'source-path '//trim(inv%source)//achar(10)
+        if (native_cpu_flags(inv%flags)) text = text//'cpu '//host_cpu_key()//achar(10)
+        if (.not. inv%location_free) text = text//'cwd '//trim(cwd)//achar(10)
+        inv%folder = cwd
         scanned = inv%source
         if (inv%preprocess) then
             scanned = trim(work)//'/preprocessed.f90'
@@ -261,8 +274,17 @@ contains
         call scan_init(s)
         call scan_file(trim(scanned), inv%fixed_form, s, ok)
         if (.not. ok) return
-        call key_includes(inv, s, text, ok)
-        if (.not. ok) return
+        call include_closure(trim(scanned), trim(cwd), inv%incdirs, no_chain, .false., &
+            closure, source_dir=trim(dirname(inv%source)))
+        text = text//'includes '//closure%digest//achar(10)
+        do while (len(closure%files) > 0)
+            i = index(closure%files, achar(10))
+            call scan_file(closure%files(:i - 1), inv%fixed_form, s, ok)
+            if (.not. ok) return
+            closure%files = closure%files(i + 1:)
+        end do
+        text = text//'source-directory-modules '// &
+            source_dir_modules_digest(trim(dirname(inv%source)))//achar(10)
         do i = 1, size(s%uses)
             if (any(s%defines == trim(s%uses(i))//'.mod')) cycle
             call key_module_file(inv, 'use', trim(s%uses(i))//'.mod', text, ok)
@@ -296,33 +318,40 @@ contains
     end subroutine keep_outputs
 
     subroutine compiler_identity(compiler, dir, work, identity, ok)
-        !! Resolved path, size, modification time and -dumpversion, memoised.
+        !! Version and content of the compiler's driver and of the header it
+        !! adds. The first two are remembered under its path, size and time.
         character(len=*), intent(in) :: compiler, dir, work
         character(len=PATH_LEN), intent(out) :: identity
         logical, intent(out) :: ok
-        character(len=PATH_LEN) :: resolved, memo, version
+        character(len=PATH_LEN) :: resolved, memo, version, stamp
         character(len=PATH_LEN) :: argv(2)
+        character(len=64) :: content, header
+        type(string_list_t) :: command
         integer(c_long_long) :: size, mtime
-        integer :: unit, ios, rc
+        integer :: unit, ios
 
         identity = ''
         call os_realpath(compiler, resolved, ok)
         if (.not. ok) return
         call os_stat(resolved, size, mtime, ok)
         if (.not. ok) return
-        write (identity, '(a,1x,i0,1x,i0)') trim(resolved), size, mtime
-        memo = trim(dir)//'/compilers/'//sha256_string(trim(identity))
+        write (stamp, '(a,1x,i0,1x,i0)') trim(resolved), size, mtime
+        memo = trim(dir)//'/compilers/'//sha256_string(trim(stamp))
         version = ''
+        content = ''
         open (newunit=unit, file=trim(memo), status='old', action='read', iostat=ios)
         if (ios == 0) then
-            read (unit, '(a)', iostat=ios) version
+            read (unit, '(a)', iostat=ios) content
+            if (ios == 0) read (unit, '(a)', iostat=ios) version
             close (unit)
         end if
         if (len_trim(version) == 0) then
+            call sha256_file(trim(resolved), content, ios)
+            ok = ios == 0
+            if (.not. ok) return
             argv(1) = compiler
-            argv(2) = '-dumpversion'
-            rc = os_run(compiler, argv, trim(work)//'/version', trim(work)//'/version.err')
-            ok = rc == 0
+            argv(2) = '-dumpfullversion'
+            ok = os_run(argv, trim(work)//'/version', trim(work)//'/version.err') == 0
             if (.not. ok) return
             open (newunit=unit, file=trim(work)//'/version', status='old', &
                 action='read', iostat=ios)
@@ -332,16 +361,27 @@ contains
             end if
             ok = len_trim(version) > 0
             if (.not. ok) return
-            if (os_mkdir_p(trim(dir)//'/compilers')) then
-                open (newunit=unit, file=trim(memo), status='replace', &
-                    action='write', iostat=ios)
-                if (ios == 0) then
-                    write (unit, '(a)') trim(version)
-                    close (unit)
-                end if
-            end if
+            if (os_mkdir_p(trim(dir)//'/compilers')) call write_memo()
         end if
-        identity = trim(identity)//' '//trim(version)
+        call command%push(trim(compiler))
+        call driver_preinclude_key(command, content, trim(dir)//'/compilers', header)
+        identity = trim(version)//' '//content//' '//header
+
+    contains
+
+        subroutine write_memo()
+            !! Renamed into place: another compiler may be reading it.
+            character(len=PATH_LEN) :: temporary
+
+            write (temporary, '(a,a,i0)') trim(memo), '.', os_pid()
+            open (newunit=unit, file=trim(temporary), status='replace', &
+                action='write', iostat=ios)
+            if (ios /= 0) return
+            write (unit, '(a)') content, trim(version)
+            close (unit)
+            call os_rename(temporary, memo)
+        end subroutine write_memo
+
     end subroutine compiler_identity
 
     subroutine preprocess(compiler, inv, output, work, ok)
@@ -352,53 +392,16 @@ contains
         integer :: n
 
         n = size(inv%pp_args)
-        allocate (argv(n + 4))
+        allocate (argv(n + 5))
         argv(1) = compiler
         argv(2:n + 1) = inv%pp_args
         argv(n + 2) = '-E'
         argv(n + 3) = '-o'
         argv(n + 4) = output
-        ok = os_run(compiler, argv, trim(work)//'/pp.out', trim(work)//'/pp.err') == 0
+        ! The text would name the folder.
+        argv(n + 5) = '-fno-working-directory'
+        ok = os_run(argv, trim(work)//'/pp.out', trim(work)//'/pp.err') == 0
     end subroutine preprocess
-
-    subroutine key_includes(inv, s, text, ok)
-        !! Every existing candidate of each include (source directory, -I
-        !! directories, working directory) enters the key; the first one found
-        !! is scanned for further includes and uses.
-        type(invocation_t), intent(in) :: inv
-        type(scan_t), intent(inout) :: s
-        character(len=:), allocatable, intent(inout) :: text
-        logical, intent(out) :: ok
-        character(len=PATH_LEN), allocatable :: dirs(:)
-        character(len=PATH_LEN) :: candidate
-        character(len=64) :: digest
-        integer :: i, j, ierr
-        logical :: scanned
-
-        ok = .true.
-        call search_dirs(inv, dirname(inv%source), dirs)
-        i = 0
-        do while (i < size(s%includes))
-            i = i + 1
-            scanned = .false.
-            do j = 1, size(dirs)
-                candidate = join(dirs(j), s%includes(i))
-                if (s%includes(i)(1:1) == '/') candidate = s%includes(i)
-                if (.not. os_is_file(candidate)) cycle
-                call sha256_file(trim(candidate), digest, ierr)
-                ok = ierr == 0
-                if (.not. ok) return
-                text = text//'include '//trim(candidate)//' '//digest//achar(10)
-                if (.not. scanned) then
-                    call scan_file(trim(candidate), inv%fixed_form, s, ok)
-                    if (.not. ok) return
-                    scanned = .true.
-                end if
-                if (s%includes(i)(1:1) == '/') exit
-            end do
-            if (.not. scanned) text = text//'include '//trim(s%includes(i))//' -'//achar(10)
-        end do
-    end subroutine key_includes
 
     subroutine key_module_file(inv, label, file, text, ok)
         type(invocation_t), intent(in) :: inv
@@ -493,8 +496,8 @@ contains
                 return
             end if
         end do
-        if (stdout_at > 0) call os_cat(trim(work)//'/stdout', 1)
-        if (stderr_at > 0) call os_cat(trim(work)//'/stderr', 2)
+        if (stdout_at > 0) call os_cat(trim(work)//'/stdout', output_unit)
+        if (stderr_at > 0) call os_cat(trim(work)//'/stderr', error_unit)
         hit = .true.
     end subroutine restore
 
@@ -524,12 +527,19 @@ contains
         character(len=64) :: result_id
         integer :: start, nl, ierr
 
-        allocate (argv(size(inv%args) + 1))
-        argv(1) = compiler
-        argv(2:) = inv%args
-        status = os_run(compiler, argv, trim(work)//'/stdout', trim(work)//'/stderr')
-        call os_cat(trim(work)//'/stdout', 1)
-        call os_cat(trim(work)//'/stderr', 2)
+        argv = [character(len=PATH_LEN) :: compiler, inv%args]
+        if (inv%location_free) then
+            ! Debug information records the folder of the compilation.
+            argv = [argv, [character(len=PATH_LEN) :: &
+                '-fdebug-prefix-map='//trim(inv%folder)//'=.']]
+            ! Darwin's assembler writes its own line table.
+            if (inv%debug .and. system_name() == 'macos') argv = [argv, &
+                [character(len=PATH_LEN) :: '-Wa,-fdebug-compilation-dir=.']]
+        end if
+        status = os_run(argv, trim(work)//'/stdout', trim(work)//'/stderr', &
+            'PWD', trim(inv%folder))
+        call os_cat(trim(work)//'/stdout', output_unit)
+        call os_cat(trim(work)//'/stderr', error_unit)
         if (status /= 0) return
         if (.not. os_is_file(inv%object)) return
         allocate (entries(0), paths(0))

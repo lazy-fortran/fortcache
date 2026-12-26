@@ -12,7 +12,7 @@ fortcache gfortran -c a.f90 -J mod -o a.o    # wrap one compilation
 cmake -DCMAKE_Fortran_COMPILER_LAUNCHER=fortcache ..
 ln -s "$(command -v fortcache)" ~/.local/fortcache-bin/gfortran
 fpm build --compiler ~/.local/fortcache-bin/gfortran
-fortcache --stats | --clear | --evict | --flush
+fortcache --stats | --clear | --evict
 ```
 
 For fpm, [fpm-cache](https://github.com/lazy-fortran/fpm-cache) sets this up
@@ -20,7 +20,8 @@ as `fpm cache build`.
 
 A restored module file is written only when its bytes differ, so an unchanged
 interface does not trigger the build system's recompilation of the module's
-users. Compilations that write other side outputs (coverage, dumps, dependency
+users. A second checkout of a project reuses the results of the first when its
+build passes relative paths, as fpm does. Compilations that write other side outputs (coverage, dumps, dependency
 files), compile several sources or link run the compiler unchanged.
 
 | Variable | Default | Meaning |
@@ -33,8 +34,7 @@ files), compile several sources or link run the compiler unchanged.
 | `FORTCACHE_SYNC` | unset | `1` syncs every entry to disk (fx durable store) |
 
 Results live in RAM first (a per-user tmpfs store shared with fo) and reach
-the disk only when a later compilation reuses them, in batches;
-`fortcache --flush` writes pending ones now. Eviction drops one-off results
+the disk when a later compilation reuses them. Eviction drops one-off results
 before reused ones. The design and its sources are in fx's
 [cache architecture](https://github.com/lazy-fortran/fx/blob/main/doc/CACHE_ARCHITECTURE.md).
 

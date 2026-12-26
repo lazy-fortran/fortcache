@@ -1,210 +1,201 @@
 module fortcache_os
-    !! Fortran face of the C OS layer.
-    use, intrinsic :: iso_c_binding, only: c_char, c_int, c_long_long, c_null_char
+    !! Files and programs for fortcache, in terms of fortstd. Names are blank
+    !! padded, and a failure is told by a logical or a nonzero number.
+    use, intrinsic :: iso_c_binding, only: c_long_long
+    use, intrinsic :: iso_fortran_env, only: int64, output_unit, error_unit
+    use fortstd_program, only: job_t, stream_t, program_result_t, program_run, &
+        program_replace, environment_copy, environment_set, STREAM_SAME, STREAM_FILE
+    use fortstd_status, only: status_t
+    use fortstd_string, only: string_list_t
+    use fortstd_system, only: file_t, file_info_t, file_info, file_open, file_close, &
+        file_lock, file_write_at, file_read_all, file_remove, file_is_program, &
+        folder_create, folder_remove_tree, link_create, name_rename, name_resolve, &
+        system_process_id, KIND_FILE, OPEN_READ_WRITE, OPEN_WRITE, CREATE_IF_MISSING, &
+        CREATE_OR_EMPTY
     implicit none
     private
 
     integer, parameter, public :: PATH_LEN = 4096
 
-    public :: os_realpath, os_stat, os_is_file, os_executable, os_getcwd
-    public :: os_exec, os_run, os_cat, os_append, os_mkdir_p, os_rmtree
-    public :: os_unlink, os_pid, pack_argv, os_symlink
-
-    interface
-        integer(c_int) function c_realpath(path, out, cap) bind(C, name='fc_realpath')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-            character(kind=c_char), intent(out) :: out(*)
-            integer(c_int), value :: cap
-        end function c_realpath
-        integer(c_int) function c_stat(path, size, mtime, is_file) &
-                bind(C, name='fc_stat')
-            import :: c_char, c_int, c_long_long
-            character(kind=c_char), intent(in) :: path(*)
-            integer(c_long_long), intent(out) :: size, mtime
-            integer(c_int), intent(out) :: is_file
-        end function c_stat
-        integer(c_int) function c_executable(path) bind(C, name='fc_executable')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_executable
-        integer(c_int) function c_getcwd(out, cap) bind(C, name='fc_getcwd')
-            import :: c_char, c_int
-            character(kind=c_char), intent(out) :: out(*)
-            integer(c_int), value :: cap
-        end function c_getcwd
-        integer(c_int) function c_exec(path, packed, n) bind(C, name='fc_exec')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*), packed(*)
-            integer(c_int), value :: n
-        end function c_exec
-        integer(c_int) function c_run(path, packed, n, out_path, err_path) &
-                bind(C, name='fc_run')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*), packed(*)
-            integer(c_int), value :: n
-            character(kind=c_char), intent(in) :: out_path(*), err_path(*)
-        end function c_run
-        integer(c_int) function c_cat(path, fd) bind(C, name='fc_cat')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-            integer(c_int), value :: fd
-        end function c_cat
-        integer(c_int) function c_append(path, text) bind(C, name='fc_append')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*), text(*)
-        end function c_append
-        integer(c_int) function c_mkdir_p(path) bind(C, name='fc_mkdir_p')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_mkdir_p
-        integer(c_int) function c_rmtree(path) bind(C, name='fc_rmtree')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_rmtree
-        integer(c_int) function c_unlink(path) bind(C, name='fc_unlink')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: path(*)
-        end function c_unlink
-        integer(c_int) function c_symlink(target, link) bind(C, name='fc_symlink')
-            import :: c_char, c_int
-            character(kind=c_char), intent(in) :: target(*), link(*)
-        end function c_symlink
-        integer(c_int) function c_pid() bind(C, name='fc_pid')
-            import :: c_int
-        end function c_pid
-    end interface
+    public :: os_realpath, os_stat, os_is_file, os_executable, os_getcwd, os_exec, &
+        os_run, os_cat, os_append, os_mkdir_p, os_rmtree, os_unlink, os_symlink, os_rename, &
+        os_pid
 
 contains
-
-    function cstr(text) result(c)
-        character(len=*), intent(in) :: text
-        character(kind=c_char, len=len_trim(text) + 1) :: c
-
-        c = trim(text)//c_null_char
-    end function cstr
 
     subroutine os_realpath(path, resolved, ok)
         character(len=*), intent(in) :: path
         character(len=PATH_LEN), intent(out) :: resolved
         logical, intent(out) :: ok
-        character(kind=c_char) :: buf(PATH_LEN)
-        integer :: i
+        character(len=:), allocatable :: whole
+        type(status_t) :: status
 
-        resolved = ''
-        ok = c_realpath(cstr(path), buf, int(PATH_LEN, c_int)) == 0
-        if (.not. ok) return
-        do i = 1, PATH_LEN
-            if (buf(i) == c_null_char) exit
-            resolved(i:i) = buf(i)
-        end do
+        call name_resolve(trim(path), whole, status)
+        resolved = whole
+        ok = status%ok() .and. len(whole) <= PATH_LEN
     end subroutine os_realpath
 
     subroutine os_stat(path, size, mtime_ns, ok)
         character(len=*), intent(in) :: path
         integer(c_long_long), intent(out) :: size, mtime_ns
         logical, intent(out) :: ok
-        integer(c_int) :: is_file
+        type(file_info_t) :: info
+        type(status_t) :: status
 
-        ok = c_stat(cstr(path), size, mtime_ns, is_file) == 0
+        call file_info(trim(path), info, status)
+        size = info%size
+        mtime_ns = info%modified
+        ok = status%ok()
     end subroutine os_stat
 
     logical function os_is_file(path)
         character(len=*), intent(in) :: path
-        integer(c_long_long) :: size, mtime
-        integer(c_int) :: is_file
+        type(file_info_t) :: info
+        type(status_t) :: status
 
-        os_is_file = .false.
-        if (c_stat(cstr(path), size, mtime, is_file) == 0) os_is_file = is_file == 1
+        call file_info(trim(path), info, status)
+        os_is_file = status%ok() .and. info%kind == KIND_FILE
     end function os_is_file
 
     logical function os_executable(path)
         character(len=*), intent(in) :: path
 
-        os_executable = c_executable(cstr(path)) /= 0
+        os_executable = file_is_program(trim(path))
     end function os_executable
 
     subroutine os_getcwd(cwd)
         character(len=PATH_LEN), intent(out) :: cwd
-        character(kind=c_char) :: buf(PATH_LEN)
-        integer :: i
+        logical :: ok
 
-        cwd = ''
-        if (c_getcwd(buf, int(PATH_LEN, c_int)) /= 0) return
-        do i = 1, PATH_LEN
-            if (buf(i) == c_null_char) exit
-            cwd(i:i) = buf(i)
-        end do
+        call os_realpath('.', cwd, ok)
+        if (.not. ok) cwd = ''
     end subroutine os_getcwd
 
-    function pack_argv(argv) result(packed)
-        !! NUL-separated argument block for the C layer.
+    subroutine make_job(argv, job)
         character(len=*), intent(in) :: argv(:)
-        character(kind=c_char, len=:), allocatable :: packed
+        type(job_t), intent(out) :: job
         integer :: i
 
-        packed = ''
-        do i = 1, size(argv)
-            packed = packed//trim(argv(i))//c_null_char
+        job%program = trim(argv(1))
+        do i = 2, size(argv)
+            call job%arguments%push(trim(argv(i)))
         end do
-        packed = packed//c_null_char
-    end function pack_argv
+        job%input = stream_t(STREAM_SAME)
+        job%terminal = .true.
+    end subroutine make_job
 
-    integer function os_exec(path, argv) result(err)
-        character(len=*), intent(in) :: path, argv(:)
+    subroutine os_exec(argv)
+        !! Become the program argv(1). Returns only when that fails.
+        character(len=*), intent(in) :: argv(:)
+        type(job_t) :: job
+        type(status_t) :: status
 
-        err = c_exec(cstr(path), pack_argv(argv), int(size(argv), c_int))
-    end function os_exec
+        call make_job(argv, job)
+        call program_replace(job, status)
+    end subroutine os_exec
 
-    integer function os_run(path, argv, out_path, err_path) result(status)
-        character(len=*), intent(in) :: path, argv(:), out_path, err_path
+    integer function os_run(argv, out_path, err_path, variable, value) result(code)
+        !! Exit code of the program argv(1), 127 when it did not start. Its
+        !! output goes to the files. variable is set to value for it.
+        character(len=*), intent(in) :: argv(:), out_path, err_path
+        character(len=*), intent(in), optional :: variable, value
+        type(job_t) :: job
+        type(program_result_t) :: result
+        type(status_t) :: status, closing
+        type(string_list_t) :: environment
 
-        status = c_run(cstr(path), pack_argv(argv), int(size(argv), c_int), &
-            cstr(out_path), cstr(err_path))
+        code = 127
+        call make_job(argv, job)
+        if (present(variable) .and. present(value)) then
+            call environment_copy(environment)
+            call environment_set(environment, variable, value)
+            job%environment = environment
+        end if
+        job%output%kind = STREAM_FILE
+        job%error%kind = STREAM_FILE
+        call file_open(job%output%file, trim(out_path), OPEN_WRITE, status, &
+            creation=CREATE_OR_EMPTY)
+        if (.not. status%ok()) return
+        call file_open(job%error%file, trim(err_path), OPEN_WRITE, status, &
+            creation=CREATE_OR_EMPTY)
+        if (status%ok()) then
+            call program_run(job, result, status)
+            if (status%ok()) code = result%exit_code
+            call file_close(job%error%file, closing)
+        end if
+        call file_close(job%output%file, closing)
     end function os_run
 
-    subroutine os_cat(path, fd)
+    subroutine os_cat(path, unit)
+        !! Copy a file to standard output or error.
         character(len=*), intent(in) :: path
-        integer, intent(in) :: fd
-        integer(c_int) :: rc
+        integer, intent(in) :: unit
+        character(len=:), allocatable :: text
+        type(status_t) :: status
 
-        rc = c_cat(cstr(path), int(fd, c_int))
+        call file_read_all(trim(path), text, status)
+        if (.not. status%ok() .or. len(text) == 0) return
+        write (unit, '(a)', advance='no') text
+        flush (unit)
     end subroutine os_cat
 
     subroutine os_append(path, text)
+        !! Under a lock, because compilers run side by side.
         character(len=*), intent(in) :: path, text
-        integer(c_int) :: rc
+        type(file_t) :: file
+        type(file_info_t) :: info
+        type(status_t) :: status
 
-        rc = c_append(cstr(path), text//c_null_char)
+        call file_open(file, trim(path), OPEN_READ_WRITE, status, &
+            creation=CREATE_IF_MISSING)
+        if (.not. status%ok()) return
+        call file_lock(file, status, wait=.true.)
+        if (status%ok()) call file_info(file, info, status)
+        if (status%ok()) call file_write_at(file, info%size, text, &
+            len(text, int64), status)
+        call file_close(file, status)
     end subroutine os_append
 
     logical function os_mkdir_p(path)
         character(len=*), intent(in) :: path
+        type(status_t) :: status
 
-        os_mkdir_p = c_mkdir_p(cstr(path)) == 0
+        call folder_create(trim(path), status, parents=.true.)
+        os_mkdir_p = status%ok()
     end function os_mkdir_p
 
     logical function os_rmtree(path)
         character(len=*), intent(in) :: path
+        type(status_t) :: status
 
-        os_rmtree = c_rmtree(cstr(path)) == 0
+        call folder_remove_tree(trim(path), status)
+        os_rmtree = status%ok()
     end function os_rmtree
 
     subroutine os_unlink(path)
         character(len=*), intent(in) :: path
-        integer(c_int) :: rc
+        type(status_t) :: status
 
-        rc = c_unlink(cstr(path))
+        call file_remove(trim(path), status)
     end subroutine os_unlink
 
     logical function os_symlink(target, link)
         character(len=*), intent(in) :: target, link
+        type(status_t) :: status
 
-        os_symlink = c_symlink(cstr(target), cstr(link)) == 0
+        call link_create(trim(target), trim(link), status)
+        os_symlink = status%ok()
     end function os_symlink
 
+    subroutine os_rename(from, to)
+        character(len=*), intent(in) :: from, to
+        type(status_t) :: status
+
+        call name_rename(trim(from), trim(to), status, replace=.true.)
+    end subroutine os_rename
+
     integer function os_pid()
-        os_pid = c_pid()
+        os_pid = system_process_id()
     end function os_pid
 
 end module fortcache_os
