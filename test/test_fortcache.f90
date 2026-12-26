@@ -176,21 +176,23 @@ contains
     subroutine test_masquerade()
         !! A link named like the compiler finds the real one behind itself on
         !! PATH, and FORTCACHE_COMPILER names a compiler by full path.
-        character(len=PATH_LEN) :: d, link
+        character(len=PATH_LEN) :: d, link, folder
         character(len=:), allocatable :: err
         integer :: h, status
 
         d = project('masquerade')
+        folder = real_gfortran()
+        folder = folder(:index(folder, '/', back=.true.) - 1)
         if (.not. os_mkdir_p(trim(d)//'/bin')) stop 2
         link = trim(d)//'/bin/gfortran'
         if (.not. os_symlink(trim(exe), trim(link))) stop 2
         call write_file(trim(d)//'/s.f90', 'subroutine s()'//nl()//'end subroutine')
         status = run_in(d, [character(len=PATH_LEN) :: 'env', &
-            'PATH='//trim(d)//'/bin:/usr/local/bin:/usr/bin:/bin', 'gfortran', &
+            'PATH='//trim(d)//'/bin:'//trim(folder)//':/usr/bin:/bin', 'gfortran', &
             '-c', 's.f90', '-o', 's.o'], err)
         h = stats('hits')
         status = run_in(d, [character(len=PATH_LEN) :: 'env', &
-            'PATH='//trim(d)//'/bin:/usr/local/bin:/usr/bin:/bin', 'gfortran', &
+            'PATH='//trim(d)//'/bin:'//trim(folder)//':/usr/bin:/bin', 'gfortran', &
             '-c', 's.f90', '-o', 's.o'], err)
         call expect(status == 0 .and. stats('hits') == h + 1, &
             'a link named gfortran caches through the real gfortran')
