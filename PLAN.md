@@ -30,18 +30,24 @@ fault never fails a build: fortcache then compiles directly.
 
 The action key is the SHA-256 of
 
-1. the compiler identity: resolved path, size and modification time, and the
-   output of `-dumpversion`, memoised per identity;
-2. the arguments with output paths (`-o`, the module directory) replaced by
-   roles, and the working directory when debug information is requested;
-3. the source text: the preprocessed text (`-E`) when the source is
-   preprocessed (upper-case suffix, `-cpp`, `-fpp`), else the bytes of the
-   source and of every `include` file, resolved like the compiler does;
-4. for every module the source uses, the bytes of the module file the
-   compiler would read: `<name>.mod` in the module directory, then the `-I`
-   directories in order. Submodules add the ancestor `.smod`. A module file
-   that is not found counts as compiler-provided (intrinsic, `omp_lib`) and is
-   covered by the compiler identity.
+1. the compiler: version and content of its driver, content of the header that the driver adds
+   (`-fpre-include`), the variables `COMPILER_PATH`, `GCC_EXEC_PREFIX` and `MACOSX_DEPLOYMENT_TARGET`, and
+   with `-march=native` the processor;
+2. the arguments, with the output paths (`-o`, the module directory) replaced by roles, and the
+   name of the source as given;
+3. the source text: the preprocessed text (`-E`) when the source is preprocessed (upper-case
+   suffix, `-cpp`), else the bytes of the source. In both cases the name and bytes of every
+   file that an `include` line reads;
+4. for every module the source uses, the bytes of the module file the compiler would read:
+   `<name>.mod` in the module directory, then the `-I` directories in order. Submodules add the
+   ancestor `.smod`. A module file that is not found counts as compiler-provided (intrinsic,
+   `omp_lib`) and is covered by the compiler identity. Module files beside the source count too;
+5. the working directory, unless the result is the same in every folder.
+
+**Reuse in other folders.** When no argument names the working directory and no option records
+it, fortcache compiles with `-fdebug-prefix-map=<folder>=.` and leaves the folder out of the
+key. Builds with relative paths, such as those of fpm, then share their results. CMake passes
+absolute paths, so its results stay in their folder.
 
 The result holds the object, the `.mod` and `.smod` files of the modules the
 source defines, the compiler's standard output and error, and is stored only
@@ -55,12 +61,16 @@ action store, the store fo uses, with its RAM tier: results stay in tmpfs
 until reused, then reach the disk in batches. Defaults: `~/.cache/fortcache`
 (`FORTCACHE_DIR`), 10 GiB cap (`FORTCACHE_MAX_SIZE`), entries unused for 30
 days evicted (`FORTCACHE_MAX_AGE`). `FORTCACHE_DISABLE=1` bypasses the cache.
-Pointing `FORTCACHE_DIR` at fo's store shares one cache.
+
+## Library
+
+fo compiles with its own command, so its results have other keys. Both use the same modules for
+what decides about a key: `fortcache_includes` (files that includes read) and `fortcache_compiler`
+(environment, processor, added header, options that tie a result to its folder).
 
 ## Stages
 
-1. gfortran on Linux and macOS: argument model, key, store, masquerade,
-   statistics. Acceptance tests below.
+1. Done: gfortran on Linux and macOS, reuse in other folders.
 2. CMake launcher and fpm (through
    [fpm-cache](https://github.com/lazy-fortran/fpm-cache)) on real projects:
    stdlib, json-fortran, the fpm-dev `bigmod` benchmark.
@@ -79,6 +89,8 @@ Each test drives the real compiler through the fortcache executable.
 - A hit leaves an identical existing `.mod` untouched (same modification time).
 - Warnings are replayed on a hit. Failed compilations are not stored.
 - Linking and unknown options pass through.
+- A second folder with the same sources is a hit, also with `-g`, and its objects do not name the first.
+- A module counts wherever its `use` stands: after `;`, in a continued line, after a tab.
 
 ## Benchmarks
 

@@ -17,6 +17,13 @@ module fortcache_args
         logical :: fixed_form = .false.
         logical :: debug = .false.
         character(len=:), allocatable :: key_args
+        !! The arguments without source, object and directories, by blanks,
+        !! and those with a directory, by line feeds.
+        character(len=:), allocatable :: flags, tokens
+        !! The result is the same in every folder. Set with the key, together
+        !! with the folder.
+        logical :: location_free = .false.
+        character(len=PATH_LEN) :: folder = ''
         !! Module files this source writes, one per line, set with the key.
         character(len=:), allocatable :: outputs
         !! Arguments for a preprocessing run (-E) of the same source.
@@ -66,6 +73,8 @@ contains
         allocate (inv%args(size(args)), inv%incdirs(0), pp(0))
         inv%args = args
         inv%key_args = ''
+        inv%flags = ''
+        inv%tokens = ''
         inv%outputs = ''
         inv%reason = ''
         nsrc = 0
@@ -102,12 +111,14 @@ contains
                 if (i == size(args)) return
                 i = i + 1
                 inv%moddir = args(i)
+                call add_directory('-J', args(i))
                 call add_key('-J')
                 cycle
             case ('-I')
                 if (i == size(args)) return
                 i = i + 1
                 call push(inv%incdirs, args(i))
+                call add_directory('-I', args(i))
                 call add_key('-I'//trim(args(i)))
                 call push(pp, '-I'//trim(args(i)))
                 cycle
@@ -126,11 +137,16 @@ contains
             end if
             if (a(1:2) == '-J') then
                 inv%moddir = a(3:)
+                call add_directory('-J', a(3:))
                 call add_key('-J')
                 cycle
             end if
             if (a(1:2) == '-I') then
                 call push(inv%incdirs, a(3:))
+                call add_directory('-I', a(3:))
+                call add_key(a)
+                call push(pp, a)
+                cycle
             end if
             if (a(1:2) == '-g' .and. trim(a) /= '-g0') inv%debug = .true.
             if (a(1:1) /= '-' .and. len_trim(a) > 0) then
@@ -146,6 +162,7 @@ contains
             end if
             call add_key(a)
             call push(pp, a)
+            inv%flags = inv%flags//' '//trim(a)
         end do
         if (.not. compile_only) then
             inv%reason = 'not a compilation (-c)'
@@ -163,6 +180,12 @@ contains
         inv%cacheable = .true.
 
     contains
+
+        subroutine add_directory(option, directory)
+            character(len=*), intent(in) :: option, directory
+
+            inv%tokens = inv%tokens//option//trim(directory)//achar(10)
+        end subroutine add_directory
 
         subroutine add_key(text)
             character(len=*), intent(in) :: text

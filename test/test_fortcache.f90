@@ -29,6 +29,9 @@ program test_fortcache
     call test_warnings_and_failures()
     call test_passthrough()
     call test_masquerade()
+    call test_other_folder()
+    call test_statements()
+    call test_environment()
 
     if (os_rmtree(trim(root))) continue
     if (failures > 0) then
@@ -57,8 +60,7 @@ contains
         call remove_objects(d)
         call build_pair(d)
         call expect(stats('hits') == 2, 'identical rebuild hits twice')
-        if (run_in(root, [character(len=PATH_LEN) :: exe, '--flush'], err) /= 0) stop 2
-        call expect(disk_records() == 2, 'reused results reach the disk after a flush')
+        call expect(disk_records() == 2, 'reused results reach the disk')
         call expect(link_and_run(d) == ' hi', 'restored objects link and run')
         after = mtime(trim(d)//'/mod/m.mod')
         call expect(before == after, 'unchanged module file keeps its time')
@@ -174,21 +176,23 @@ contains
     subroutine test_masquerade()
         !! A link named like the compiler finds the real one behind itself on
         !! PATH, and FORTCACHE_COMPILER names a compiler by full path.
-        character(len=PATH_LEN) :: d, link
+        character(len=PATH_LEN) :: d, link, folder
         character(len=:), allocatable :: err
         integer :: h, status
 
         d = project('masquerade')
+        folder = real_gfortran()
+        folder = folder(:index(folder, '/', back=.true.) - 1)
         if (.not. os_mkdir_p(trim(d)//'/bin')) stop 2
         link = trim(d)//'/bin/gfortran'
         if (.not. os_symlink(trim(exe), trim(link))) stop 2
         call write_file(trim(d)//'/s.f90', 'subroutine s()'//nl()//'end subroutine')
         status = run_in(d, [character(len=PATH_LEN) :: 'env', &
-            'PATH='//trim(d)//'/bin:/usr/local/bin:/usr/bin:/bin', 'gfortran', &
+            'PATH='//trim(d)//'/bin:'//trim(folder)//':/usr/bin:/bin', 'gfortran', &
             '-c', 's.f90', '-o', 's.o'], err)
         h = stats('hits')
         status = run_in(d, [character(len=PATH_LEN) :: 'env', &
-            'PATH='//trim(d)//'/bin:/usr/local/bin:/usr/bin:/bin', 'gfortran', &
+            'PATH='//trim(d)//'/bin:'//trim(folder)//':/usr/bin:/bin', 'gfortran', &
             '-c', 's.f90', '-o', 's.o'], err)
         call expect(status == 0 .and. stats('hits') == h + 1, &
             'a link named gfortran caches through the real gfortran')
@@ -198,6 +202,93 @@ contains
         call expect(status == 0 .and. stats('hits') == h + 2, &
             'FORTCACHE_COMPILER names the compiler behind a link')
     end subroutine test_masquerade
+
+    subroutine test_other_folder()
+        !! The same sources in two folders, with debug information and a
+        !! preprocessed file, give one result. A name of the folder in an
+        !! argument keeps the results apart.
+        character(len=PATH_LEN) :: d(2)
+        character(len=:), allocatable :: err
+        integer :: i, m, h, status
+
+        do i = 1, 2
+            d(i) = project('folder'//achar(iachar('0') + i))
+            call write_module(d(i), 'a.F90', 'hi', 'print *, "hi", __LINE__')
+            call write_file(trim(d(i))//'/part.inc', 'integer :: k')
+            call write_file(trim(d(i))//'/b.f90', 'program p'//nl()//'use m'//nl()// &
+                'include "part.inc"'//nl()//'call hi()'//nl()//'end program')
+        end do
+        m = stats('misses')
+        h = stats('hits')
+        do i = 1, 2
+            call compile_local(d(i), 'a.F90', '-Jmod')
+            call compile_local(d(i), 'b.f90', '-Imod')
+        end do
+        call expect(stats('misses') == m + 2 .and. stats('hits') == h + 2, &
+            'a second folder reuses the results of the first')
+        status = run_in(root, [character(len=PATH_LEN) :: 'grep', '-l', trim(d(1)), &
+            trim(d(2))//'/a.o', trim(d(2))//'/b.o'], err)
+        call expect(status == 1, 'no object names the first folder')
+        m = stats('misses')
+        do i = 1, 2
+            call compile_local(d(i), 'b.f90', '-I'//trim(d(i))//'/mod')
+        end do
+        call expect(stats('misses') == m + 2, 'an argument with the folder is kept apart')
+        ! The include changes in one folder only.
+        call write_file(trim(d(2))//'/part.inc', 'integer :: k, l')
+        m = stats('misses')
+        i = 2
+        call compile_local(d(i), 'b.f90', '-Imod')
+        call expect(stats('misses') == m + 1, 'its own include file counts')
+    end subroutine test_other_folder
+
+    subroutine test_statements()
+        !! A module file counts wherever its use statement stands.
+        character(len=PATH_LEN) :: d
+        character(len=*), parameter :: spellings(4) = [character(len=48) :: &
+            'use other; use m', 'use &'//achar(10)//' & m', &
+            '  USE, non_intrinsic :: M ! module', achar(9)//'use m, only: hi']
+        integer :: i, m
+
+        d = project('statements')
+        call write_file(trim(d)//'/other.f90', 'module other'//nl()//'end module')
+        call compile(d, 'other.f90', '')
+        do i = 1, size(spellings)
+            call write_module(d, 'a.f90', 'hi', 'print *, 1')
+            call compile(d, 'a.f90', '')
+            call write_file(trim(d)//'/b.f90', 'program p'//nl()// &
+                trim(spellings(i))//nl()//'call hi()'//nl()//'end program')
+            call compile(d, 'b.f90', '-I'//trim(d)//'/mod')
+            ! Another interface of m with the same call.
+            call write_file(trim(d)//'/a.f90', 'module m'//nl()//'contains'//nl()// &
+                'subroutine hi(k)'//nl()//'integer, optional :: k'//nl()// &
+                'end subroutine'//nl()//'end module')
+            call compile(d, 'a.f90', '')
+            m = stats('misses')
+            call compile(d, 'b.f90', '-I'//trim(d)//'/mod')
+            call expect(stats('misses') == m + 1, 'a new interface counts for "'// &
+                trim(spellings(i))//'"')
+        end do
+    end subroutine test_statements
+
+    subroutine test_environment()
+        !! What the compiler takes from its surroundings separates results.
+        character(len=PATH_LEN) :: d
+        character(len=:), allocatable :: err
+        integer :: m, i, status
+
+        d = project('environment')
+        call write_file(trim(d)//'/s.f90', 'subroutine s()'//nl()//'end subroutine')
+        call compile(d, 's.f90', '')
+        m = stats('misses')
+        do i = 1, 2
+            status = run_in(d, [character(len=PATH_LEN) :: 'env', &
+                'COMPILER_PATH='//trim(d), exe, 'gfortran', &
+                '-c', 's.f90', '-J', trim(d)//'/mod', '-o', 's.o'], err)
+        end do
+        call expect(status == 0 .and. stats('misses') == m + 1, &
+            'COMPILER_PATH separates results')
+    end subroutine test_environment
 
     function real_gfortran() result(path)
         character(len=PATH_LEN) :: path
@@ -256,6 +347,17 @@ contains
         end if
     end subroutine compile
 
+    subroutine compile_local(d, source, flag)
+        !! With relative names and debug information, as fpm does.
+        character(len=*), intent(in) :: d, source, flag
+        character(len=:), allocatable :: err
+        integer :: status
+
+        status = run_in(d, [character(len=PATH_LEN) :: exe, 'gfortran', '-g', &
+            '-c', source, flag, '-o', source(1:1)//'.o'], err)
+        call expect(status == 0, 'compiles '//source//' '//err)
+    end subroutine compile_local
+
     function link_and_run(d) result(output)
         character(len=*), intent(in) :: d
         character(len=:), allocatable :: output, err
@@ -282,7 +384,7 @@ contains
             cmd = cmd//' '''//trim(argv(i))//''''
         end do
         sh = [character(len=PATH_LEN) :: '/bin/sh', '-c', cmd]
-        status = os_run('/bin/sh', sh, trim(root)//'/out.txt', trim(root)//'/err.txt')
+        status = os_run(sh, trim(root)//'/out.txt', trim(root)//'/err.txt')
         err = read_file(trim(root)//'/err.txt')
         if (present(out)) out = trim_newline(read_file(trim(root)//'/out.txt'))
     end function run_in
