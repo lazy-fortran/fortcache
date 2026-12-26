@@ -185,7 +185,8 @@ contains
         folder = folder(:index(folder, '/', back=.true.) - 1)
         if (.not. os_mkdir_p(trim(d)//'/bin')) stop 2
         link = trim(d)//'/bin/gfortran'
-        if (.not. os_symlink(trim(exe), trim(link))) stop 2
+        if (.not. os_symlink('nowhere', trim(link))) stop 2
+        call expect(os_symlink(trim(exe), trim(link)), 'a link is replaced')
         call write_file(trim(d)//'/s.f90', 'subroutine s()'//nl()//'end subroutine')
         status = run_in(d, [character(len=PATH_LEN) :: 'env', &
             'PATH='//trim(d)//'/bin:'//trim(folder)//':/usr/bin:/bin', 'gfortran', &

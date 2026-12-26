@@ -180,10 +180,15 @@ contains
     end subroutine os_unlink
 
     logical function os_symlink(target, link)
+        !! An existing link is replaced in one step: a build may be using it.
         character(len=*), intent(in) :: target, link
+        character(len=PATH_LEN) :: temporary
         type(status_t) :: status
 
-        call link_create(trim(target), trim(link), status)
+        write (temporary, '(a,a,i0)') trim(link), '.', os_pid()
+        call link_create(trim(target), trim(temporary), status)
+        if (status%ok()) call name_rename(trim(temporary), trim(link), status, &
+            replace=.true.)
         os_symlink = status%ok()
     end function os_symlink
 
