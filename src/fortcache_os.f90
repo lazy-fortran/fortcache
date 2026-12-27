@@ -2,7 +2,7 @@ module fortcache_os
     !! Files and programs for fortcache, in terms of fortstd. Names are blank
     !! padded, and a failure is told by a logical or a nonzero number.
     use, intrinsic :: iso_c_binding, only: c_long_long
-    use, intrinsic :: iso_fortran_env, only: int64, output_unit, error_unit
+    use, intrinsic :: iso_fortran_env, only: int64
     use fortstd_program, only: job_t, stream_t, program_result_t, program_run, &
         program_replace, environment_copy, environment_set, STREAM_SAME, STREAM_FILE
     use fortstd_status, only: status_t
