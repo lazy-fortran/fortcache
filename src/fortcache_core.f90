@@ -18,7 +18,7 @@ module fortcache_core
     use fx_immutable_manifest, only: immutable_tree_entry_t
     use fx_immutable_store, only: immutable_store_blob_path
     use fx_tiered_store, only: tiered_read_store, tiered_write_store, tiered_key, &
-        tiered_flush, tiered_ram_root, TIER_NONE
+        tiered_flush, TIER_NONE
     use fx_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_store_policy, &
         action_result_lookup, action_result_publish_files, &
