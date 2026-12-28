@@ -102,3 +102,10 @@ to fo.
 
 No build system, dependency scheduler or distributed compilation. fo stays the
 tool for dependency-aware incremental builds and test selection.
+
+## Role in the stack
+
+By the [architecture](https://github.com/lazy-fortran/.github/blob/main/ARCHITECTURE.md) fortcache keeps one subject: which inputs decide the result of a compiler call.
+
+- [ ] Objects and modules lie in the store of [dat](https://github.com/lazy-fortran/dat) with their cost. Its size limit, eviction and sharing between machines replace the ones here and stage 4.
+- [ ] [fpm-cache](https://github.com/lazy-fortran/fpm-cache) becomes a program of this repository, and its own repository ends.
