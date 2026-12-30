@@ -453,7 +453,7 @@ contains
         if (len_trim(path) > 0) return
         call os_getcwd(cwd)
         candidates = [character(len=PATH_LEN) :: trim(cwd)//'/build/fo/bin/fortcache', &
-            trim(cwd)//'/build/fo/app/fortcache']
+            trim(cwd)//'/build/fo/bin/fortcache']
         do i = 1, size(candidates)
             if (os_is_file(candidates(i))) then
                 path = candidates(i)

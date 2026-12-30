@@ -14,8 +14,8 @@ auto-tests = true
 library = true
 
 [dependencies]
-fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "6c433d9685202db19f4b3ed5929fa8a38aa0181d" }
-fortsched = { git = "https://github.com/lazy-fortran/fortsched.git", rev = "fb445c6d3e7f2e0b8292cf34245346ae1fc77e90" }
+fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "69789a3e24a0400fb2647d8de2ffe789d3959c9c" }
+fortsched = { git = "https://github.com/lazy-fortran/fortsched.git", rev = "bee37c02ccc68ba2cef7b3e4099dd1352b4120b7" }
 
 [[executable]]
 name = "fortcache"
