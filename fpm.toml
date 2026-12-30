@@ -14,10 +14,13 @@ auto-tests = true
 library = true
 
 [dependencies]
-fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "10cb049bc7cc15bfb047d0cbdd1e19369f8e0542" }
-fortsched = { git = "https://github.com/lazy-fortran/fortsched.git", rev = "983d163703935ebcbeef566e07836e761af49744" }
+fortstd = { git = "https://github.com/lazy-fortran/fortstd.git", rev = "6c433d9685202db19f4b3ed5929fa8a38aa0181d" }
+fortsched = { git = "https://github.com/lazy-fortran/fortsched.git", rev = "fb445c6d3e7f2e0b8292cf34245346ae1fc77e90" }
 
 [[executable]]
 name = "fortcache"
 source-dir = "app"
 main = "main.f90"
+
+[extra.fo]
+raise-pins = true
