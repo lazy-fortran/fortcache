@@ -10,7 +10,7 @@ module fortcache_compiler
     use fortstd_string, only: string_list_t
     use fortstd_system, only: file_read_all, file_write_all, folder_create, &
         system_processor
-    use fx_cache_key, only: cache_digest, cache_file_digest
+    use fortsched_cache_key, only: cache_digest, cache_file_digest
     implicit none
     private
 

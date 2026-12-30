@@ -15,11 +15,11 @@ module fortcache_core
     use fortstd_hash, only: sha256_file, sha256_string
     use fortstd_string, only: string_list_t
     use fortstd_system, only: system_name
-    use fx_immutable_manifest, only: immutable_tree_entry_t
-    use fx_immutable_store, only: immutable_store_blob_path
-    use fx_tiered_store, only: tiered_read_store, tiered_write_store, tiered_key, &
+    use fortsched_immutable_manifest, only: immutable_tree_entry_t
+    use fortsched_immutable_store, only: immutable_store_blob_path
+    use fortsched_tiered_store, only: tiered_read_store, tiered_write_store, tiered_key, &
         tiered_flush, TIER_NONE
-    use fx_action_result_store, only: action_result_store_t, &
+    use fortsched_action_result_store, only: action_result_store_t, &
         action_result_store_init, action_result_store_policy, &
         action_result_lookup, action_result_publish_files, &
         action_result_materialize_blob, action_result_evict, &
@@ -176,7 +176,7 @@ contains
             call passthrough(compiler, args, status)
             return
         end if
-        ! RAM tier first, the disk tier for results reused before (fx tiers).
+        ! RAM tier first, the disk tier for results reused before (fortsched tiers).
         disk_root = trim(dir)//'/store'
         hit = .false.
         call tiered_read_store(trim(disk_root), key, .true., store, tier, ierr)

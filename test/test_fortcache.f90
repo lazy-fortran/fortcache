@@ -20,7 +20,7 @@ program test_fortcache
     call reset(root)
     cache = trim(root)//'/cache'
     call set_env('FORTCACHE_DIR', cache)
-    ! fx's RAM tier stays on, private to this test, which corrupts blobs.
+    ! fortsched's RAM tier stays on, private to this test, which corrupts blobs.
     call set_env('FX_CACHE_RAM_DIR', trim(cache)//'/ram')
 
     call test_rebuild_hits()
