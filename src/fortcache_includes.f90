@@ -6,7 +6,7 @@ module fortcache_includes
     use fortstd_status, only: status_t, STD_ERR_NOT_FOUND
     use fortstd_string, only: string_list_t
     use fortstd_system, only: file_read_all, folder_list
-    use fx_cache_key, only: cache_file_digest
+    use fortsched_cache_key, only: cache_file_digest
     implicit none
     private
 
@@ -40,7 +40,7 @@ module fortcache_includes
         logical :: next = .false.
         !! The has-include operator of #if: only whether the file is found counts.
         logical :: probe = .false.
-        !! A spelling the source-tree digest of fx does not follow.
+        !! A spelling the source-tree digest of fortsched does not follow.
         logical :: unseen = .false.
         !! The name is not written out (a macro): the line cannot be keyed.
         logical :: opaque = .false.
@@ -144,7 +144,7 @@ contains
     subroutine resolve(file, via, primary, main_dir, root, dirs, chain, chain_known, &
             line, found, found_via, expected, unresolved)
         !! found: the file the compiler reads, found_via the search directory
-        !! it lies in; expected: the one the source-tree digest of fx holds.
+        !! it lies in; expected: the one the source-tree digest of fortsched holds.
         !! Blank when there is none.
         character(len=*), intent(in) :: file, via, main_dir, root
         logical, intent(in) :: primary
@@ -482,7 +482,7 @@ contains
     end subroutine project_relative_into
 
     pure function directory_of(path) result(directory)
-        !! With the trailing slash, as fx joins it to an include name.
+        !! With the trailing slash, as fortsched joins it to an include name.
         character(len=*), intent(in) :: path
         character(len=:), allocatable :: directory
         integer :: slash

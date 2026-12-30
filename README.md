@@ -31,15 +31,15 @@ files), compile several sources or link run the compiler unchanged.
 | `FORTCACHE_MAX_AGE` | `2592000` | seconds an unused entry is kept |
 | `FORTCACHE_DISABLE` | unset | `1` bypasses the cache |
 | `FORTCACHE_COMPILER` | unset | compiler a link of the same name stands for |
-| `FORTCACHE_SYNC` | unset | `1` syncs every entry to disk (fx durable store) |
+| `FORTCACHE_SYNC` | unset | `1` syncs every entry to disk (fortsched durable store) |
 
 Results live in RAM first (a per-user tmpfs store shared with fo) and reach
 the disk when a later compilation reuses them. Eviction drops one-off results
-before reused ones. The design and its sources are in fx's
-[cache architecture](https://github.com/lazy-fortran/fx/blob/main/doc/CACHE_ARCHITECTURE.md).
+before reused ones. The design and its sources are in fortsched's
+[cache architecture](https://github.com/lazy-fortran/fortsched/blob/main/doc/CACHE_ARCHITECTURE.md).
 
 The store is the content-addressed action store of
-[fx](https://github.com/lazy-fortran/fx), also used by
+[fortsched](https://github.com/lazy-fortran/fortsched), also used by
 [fo](https://github.com/lazy-fortran/fo). Design and stages: [PLAN.md](PLAN.md).
 
 ## Test

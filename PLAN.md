@@ -56,7 +56,7 @@ module file only when its bytes differ, so an unchanged interface keeps its
 modification time and does not trigger the build system's recompilation
 cascade.
 
-Storage is the [fx](https://github.com/lazy-fortran/fx) content-addressed
+Storage is the [fortsched](https://github.com/lazy-fortran/fortsched) content-addressed
 action store, the store fo uses, with its RAM tier: results stay in tmpfs
 until reused, then reach the disk in batches. Defaults: `~/.cache/fortcache`
 (`FORTCACHE_DIR`), 10 GiB cap (`FORTCACHE_MAX_SIZE`), entries unused for 30
